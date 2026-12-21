@@ -106,15 +106,25 @@ class TestUpsertViaMergeFakeCursor:
             [{"id": "r0", "content": "c", "embedding": [0.1, 0.2]}],
             "embedding",
         )
-        assert len(cur.executed) == 1
-        sql, params = cur.executed[0]
-        assert "MERGE INTO probe_t" in sql
-        assert "jsonb_array_elements" in sql
-        assert "%s::jsonb" in sql
-        assert "(e->>'embedding')::floatvector" in sql
-        assert "t.id = s.id" in sql
+        assert len(cur.executed) == 2
+        update_sql, update_params = cur.executed[0]
+        insert_sql, insert_params = cur.executed[1]
+        # 分布式 MERGE + 函数源会对外连接填充行求值 floatvector cast 报错（issue #1），
+        # 改为 UPDATE 已存在行 + INSERT 缺失行两步，cast 不再出现在外连接可空侧。
+        assert "UPDATE probe_t t" in update_sql
+        assert "SET content = s.content, embedding = s.embedding" in update_sql
+        assert "(e->>'embedding')::floatvector" in update_sql
+        assert "jsonb_array_elements" in update_sql
+        assert "WHERE t.id = s.id" in update_sql
+        assert "INSERT INTO probe_t (id, content, embedding)" in insert_sql
+        assert "SELECT s.id, s.content, s.embedding" in insert_sql
+        assert "(e->>'embedding')::floatvector" in insert_sql
+        assert "LEFT JOIN probe_t t ON t.id = s.id" in insert_sql
+        assert "WHERE t.id IS NULL" in insert_sql
+        assert "MERGE" not in update_sql and "MERGE" not in insert_sql
         # 向量在 payload 里编码为 '[...]' 文本，随 jsonb 参数传递
-        assert "embedding" in params[0]
+        assert "embedding" in update_params[0]
+        assert insert_params == update_params
 
     def test_empty_payload_executes_nothing(self) -> None:
         cur = _RecordingCursor()
@@ -131,10 +141,11 @@ class TestUpsertViaMergeFakeCursor:
             "embedding",
             cast_columns={"metadata": "jsonb"},
         )
-        sql, _ = cur.executed[0]
-        # JSONB 列无隐式 text→jsonb 赋值 cast（实测 507 O-mode），必须显式
-        assert "(e->>'metadata')::jsonb AS metadata" in sql
-        assert "(e->>'content')::jsonb" not in sql
+        assert len(cur.executed) == 2
+        for sql, _ in cur.executed:
+            # JSONB 列无隐式 text→jsonb 赋值 cast（实测 507 O-mode），必须显式
+            assert "(e->>'metadata')::jsonb AS metadata" in sql
+            assert "(e->>'content')::jsonb" not in sql
 
     def test_rejects_cast_column_not_in_payload(self) -> None:
         cur = _RecordingCursor()
@@ -208,7 +219,7 @@ class TestVectorHelpersIntegration:
                     ("[" + ",".join(str(x) for x in qv) + "]",),
                 )
                 assert len(cur.fetchall()) == 3
-                # MERGE upsert 覆盖语义
+                # upsert 覆盖语义
                 upsert_via_merge(
                     cur, "probe_gv", ["id"],
                     [{"id": "r0", "content": "updated", "embedding": vec()}],
