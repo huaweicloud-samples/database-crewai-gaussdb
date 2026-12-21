@@ -105,11 +105,11 @@ def _row(
 
 
 def _merge_row(fake: FakeCursor) -> dict:
-    """Decode the single payload row of the recorded MERGE statement."""
-    merge = next(
-        (sql, params) for sql, params in fake.executed if "MERGE INTO memories" in sql
+    """Decode the single payload row of the recorded upsert statement."""
+    upsert = next(
+        (sql, params) for sql, params in fake.executed if "UPDATE memories" in sql
     )
-    return json.loads(merge[1][0])[0]
+    return json.loads(upsert[1][0])[0]
 
 
 class TestSave:
@@ -165,7 +165,10 @@ class TestSave:
             storage.save([MemoryRecord(content="x", embedding=[0.5] * 16)])
         assert exc_info.value.stored_dim == 8
         assert exc_info.value.new_dim == 16
-        assert not any("MERGE" in sql for sql, _ in fake.executed)
+        assert not any(
+            "INSERT INTO memories" in sql or "UPDATE memories" in sql
+            for sql, _ in fake.executed
+        )
 
     def test_batch_internal_dim_conflict_raises_before_sql(
         self, monkeypatch: pytest.MonkeyPatch
@@ -198,7 +201,7 @@ class TestSave:
         without = MemoryRecord(content="b")
         storage.save([with_emb, without])
         assert len(json.loads(
-            next(p for sql, p in fake.executed if "MERGE" in sql)[0]
+            next(p for sql, p in fake.executed if "UPDATE memories" in sql)[0]
         )) == 1
 
     def test_empty_records_is_noop(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -705,7 +708,7 @@ def test_async_wrappers(monkeypatch: pytest.MonkeyPatch) -> None:
     rec = MemoryRecord(content="async", embedding=V1)
 
     asyncio.run(storage.asave([rec]))
-    assert any("MERGE INTO memories" in sql for sql, _ in fake.executed)
+    assert any("INSERT INTO memories" in sql for sql, _ in fake.executed)
 
     results = asyncio.run(storage.asearch(V1, limit=5))
     assert [r.id for r, _ in results] == ["hit"]

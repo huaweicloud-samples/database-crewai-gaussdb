@@ -110,7 +110,7 @@ crewAI 应用代码
 ```
 
 关键设计：
-- **O 模式方言适配**：upsert 全走 `MERGE INTO`（O 模式无 `ON CONFLICT`）、自增用 `SEQUENCE`（分布式兼容）、空串→NULL 防御、BOOLEAN/JSONB cast 边界处理——全部经双实例实测
+- **O 模式方言适配**：upsert 走 `MERGE INTO`，向量批量写入走 `UPDATE` + `INSERT ... SELECT` 两步（分布式 `MERGE` + 函数源 + `floatvector` cast 会报 null 错；O 模式无 `ON CONFLICT`）、自增用 `SEQUENCE`（分布式兼容）、空串→NULL 防御、BOOLEAN/JSONB cast 边界处理——全部经双实例实测
 - **向量**：`floatvector` + GsIVFFLAT/GsDiskANN+PQ 自动选择（`pq_nseg` 按维度派生）；Memory score 与 Qdrant 后端对齐，Knowledge 的 doc_id/score 公式精确复刻 chromadb（默认阈值行为不变）
 - **安全**：数据库密码全链路排除序列化（永不进入 checkpoint payload / repr）
 - **维度门禁**：集中式 ≤4096 / 分布式 ≤1024，启动时校验并给出可操作报错

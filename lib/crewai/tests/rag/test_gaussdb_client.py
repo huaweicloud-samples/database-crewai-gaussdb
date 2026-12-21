@@ -86,10 +86,10 @@ def _make_client(
 
 
 def _merge_payloads(fake: FakeCursor) -> list[list[dict]]:
-    """Decode the payload rows of every recorded MERGE statement."""
+    """Decode the payload rows of every recorded upsert (UPDATE step)."""
     payloads = []
     for sql, params in fake.executed:
-        if "MERGE INTO" in sql:
+        if "UPDATE crewai_rag_" in sql:
             payloads.append(json.loads(params[0]))
     return payloads
 
@@ -220,12 +220,13 @@ class TestAddDocuments:
             {"content": "hello", "metadata": {"k": "v", "n": 1}}
         ]
         client.add_documents(collection_name="docs", documents=docs)
-        merge_sql, merge_params = next(
-            (sql, params) for sql, params in fake.executed if "MERGE INTO" in sql
+        upsert_sql, upsert_params = next(
+            (sql, params)
+            for sql, params in fake.executed
+            if "UPDATE crewai_rag_docs" in sql
         )
-        assert "MERGE INTO crewai_rag_docs" in merge_sql
-        assert "(e->>'metadata')::jsonb" in merge_sql
-        row = json.loads(merge_params[0])[0]
+        assert "(e->>'metadata')::jsonb" in upsert_sql
+        row = json.loads(upsert_params[0])[0]
         assert row["id"] == hashlib.sha256(
             f"hello|{json.dumps({'k': 'v', 'n': 1}, sort_keys=True)}".encode()
         ).hexdigest()
@@ -253,7 +254,10 @@ class TestAddDocuments:
         client.embedding_function = lambda texts: [[0.5] * 16 for _ in texts]
         with pytest.raises(ValueError, match="dimension"):
             client.add_documents(collection_name="docs", documents=[{"content": "c"}])
-        assert not any("MERGE" in sql for sql, _ in fake.executed)
+        assert not any(
+            "INSERT INTO crewai_rag_" in sql or "UPDATE crewai_rag_" in sql
+            for sql, _ in fake.executed
+        )
 
 
 # ---- search ----

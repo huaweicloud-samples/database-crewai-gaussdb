@@ -140,11 +140,17 @@ def upsert_via_merge(
     vector_column: str,
     cast_columns: dict[str, str] | None = None,
 ) -> None:
-    """Batch upsert via a single MERGE + jsonb_array_elements payload.
+    """Batch upsert via jsonb_array_elements payload (UPDATE + INSERT SELECT).
 
-    One statement per batch (distributed GaussDB cannot handle pipelined
-    batches). Vectors travel as '[x,y,...]' text inside the jsonb payload
-    and are cast server-side via (e->>'col')::floatvector.
+    Two statements in the caller's transaction: UPDATE matched rows, then
+    INSERT the rows that still don't exist. Vectors travel as '[x,y,...]'
+    text inside the jsonb payload and are cast server-side via
+    (e->>'col')::floatvector.
+
+    Why not MERGE INTO: on distributed GaussDB 507 a MERGE whose source is a
+    function subquery evaluates the projection casts on NULL-extended rows,
+    and ``(NULL)::floatvector`` raises "Floatvector does not support null"
+    (issue #1). Both statements here keep the cast off any outer-joined side.
 
     Args:
         key_columns: Merge keys (must cover the distribution key on
@@ -199,13 +205,26 @@ def upsert_via_merge(
         ],
         ensure_ascii=False,
     )
+    source = f"(SELECT {using} FROM jsonb_array_elements(%s::jsonb) e)"
+    # Shortcut: UPDATE-then-INSERT is not atomic against a concurrent upsert of
+    # the same key (the second writer can hit a duplicate-key error); upgrade
+    # to a staging table + MERGE only if concurrent same-key writes matter.
     cursor.execute(
         f"""
-        MERGE INTO {table_name} t
-        USING (SELECT {using} FROM jsonb_array_elements(%s::jsonb) e) s
-        ON {on_clause}
-        WHEN MATCHED THEN UPDATE SET {update_set}
-        WHEN NOT MATCHED THEN INSERT ({insert_cols}) VALUES ({insert_vals})
+        UPDATE {table_name} t
+        SET {update_set}
+        FROM {source} s
+        WHERE {on_clause}
+        """,  # nosec # noqa: S608 -- identifiers come from schema names; the payload is bound
+        (encoded,),
+    )
+    cursor.execute(
+        f"""
+        INSERT INTO {table_name} ({insert_cols})
+        SELECT {insert_vals}
+        FROM {source} s
+        LEFT JOIN {table_name} t ON {on_clause}
+        WHERE t.{key_columns[0]} IS NULL
         """,  # nosec # noqa: S608 -- identifiers come from schema names; the payload is bound
         (encoded,),
     )
