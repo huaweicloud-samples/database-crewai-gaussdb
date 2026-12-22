@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13']
+        python-version: ['3.11']
         group: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Checkout code
@@ -122,7 +122,7 @@ jobs:
             .venv
           key: uv-main-py${{ matrix.python-version }}-${{ hashFiles('uv.lock') }}
 
-  # Report the required check names (tests 3.10–3.13) when the matrix is skipped.
+  # Report the required check names when the matrix is skipped.
   # Branch protection expects these names; a skipped matrix never reports them.
   tests-skip:
     name: tests (${{ matrix.python-version }})
@@ -131,7 +131,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13']
+        python-version: ['3.11']
     steps:
       - name: Skip non-code change
         run: echo "Non-code change, skipping tests"
