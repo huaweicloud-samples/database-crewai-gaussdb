@@ -205,7 +205,7 @@ def upsert_via_merge(
         ],
         ensure_ascii=False,
     )
-    source = f"(SELECT {using} FROM jsonb_array_elements(%s::jsonb) e)"
+    source = f"(SELECT {using} FROM jsonb_array_elements(%s::jsonb) e)"  # noqa: S608 -- identifiers come from schema names; the payload is bound
     # Shortcut: UPDATE-then-INSERT is not atomic against a concurrent upsert of
     # the same key (the second writer can hit a duplicate-key error); upgrade
     # to a staging table + MERGE only if concurrent same-key writes matter.
